@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+from agent.ferramentas import FERRAMENTAS, ExecutorFerramentas
+
+
+@pytest.mark.parametrize("ferramenta", FERRAMENTAS, ids=lambda f: f["name"])
+def test_schema_compativel_com_strict(ferramenta):
+    schema = ferramenta["input_schema"]
+    assert ferramenta["strict"] is True
+    assert schema["additionalProperties"] is False
+    assert set(schema["required"]) == set(schema["properties"])
+    assert len(ferramenta["description"]) > 40, "descrições boas ajudam o modelo a escolher"
+
+
+def test_consultar_pedido(executor):
+    conteudo, erro = executor.executar("consultar_pedido", {"numero_pedido": 1001})
+    assert not erro
+    assert json.loads(conteudo)["numero"] == 1001
+
+
+def test_pedido_inexistente_vira_erro_para_o_modelo(executor):
+    conteudo, erro = executor.executar("consultar_pedido", {"numero_pedido": 9999})
+    assert erro
+    assert "não encontrado" in json.loads(conteudo)["erro"]
+
+
+def test_busca_sem_resultado_nao_e_erro(executor):
+    conteudo, erro = executor.executar("verificar_estoque", {"produto": "luva de latex"})
+    assert not erro
+    assert json.loads(conteudo) == {"resultado": "nenhum registro encontrado"}
+
+
+def test_listar_pedidos_cliente(executor):
+    conteudo, erro = executor.executar("listar_pedidos_cliente", {"cliente": "Hotel Vista Serra"})
+    assert not erro
+    assert json.loads(conteudo)[0]["cliente"] == "Hotel Vista Serra"
+
+
+def test_ferramenta_desconhecida(executor):
+    _, erro = executor.executar("apagar_tudo", {})
+    assert erro
+
+
+def test_entrada_invalida(executor):
+    _, erro = executor.executar("consultar_pedido", {"numero_pedido": "abc"})
+    assert erro
+
+
+def test_api_fora_do_ar():
+    executor = ExecutorFerramentas(http=httpx.Client(base_url="http://127.0.0.1:1", timeout=1))
+    conteudo, erro = executor.executar("consultar_pedido", {"numero_pedido": 1001})
+    assert erro
+    assert "indisponível" in json.loads(conteudo)["erro"]

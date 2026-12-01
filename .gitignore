@@ -1,0 +1,22 @@
+# segredos
+.env
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# banco gerado automaticamente
+dados/
+
+# resultados brutos do benchmark (publique só os que for citar no README)
+bench/resultados/*
+!bench/resultados/.gitkeep
+
+# editores / SO
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
