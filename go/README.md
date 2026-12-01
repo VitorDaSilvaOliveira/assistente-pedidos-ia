@@ -8,8 +8,9 @@ Só biblioteca padrão (`net/http`, `database/sql`, `encoding/json`) e o driver
 
 | Arquivo | O que tem |
 |---|---|
-| `main.go` | Rotas (`GET /pedidos/{numero}` etc.), handlers, respostas JSON e middleware de log |
+| `main.go` | Rotas (`GET /pedidos/{numero}` etc.), handlers, validação de parâmetros, respostas JSON e middleware de log |
 | `db.go` | Structs com tags JSON, consultas SQL e a busca tolerante (sem acento e plural) |
+| `buscas.go` | Busca de pedidos com filtros, pedidos atrasados, estoque baixo, ranking e resumo por status |
 
 ## Rodar
 
@@ -25,8 +26,10 @@ Para gerar o executável: `go build -o api-go.exe .`
 
 ## Como garantimos que é igual à versão Python
 
-`tests/test_contrato_go.py` faz **80 requisições** (todos os 60 pedidos, buscas de estoque e
-de clientes, erros 404 e 422) nas duas APIs e compara status e JSON:
+`tests/test_contrato_go.py` compara **97 rotas** nas duas APIs, status e JSON (todos os 60
+pedidos, buscas de estoque e de clientes, buscas com filtros, atrasados, estoque baixo,
+relatórios e o erro 404), e confere que **15 parâmetros inválidos** dão 422 nas duas.
+O CI roda esse teste a cada push:
 
 ```powershell
 $env:GO_API_URL="http://localhost:8001"; pytest tests/test_contrato_go.py -v

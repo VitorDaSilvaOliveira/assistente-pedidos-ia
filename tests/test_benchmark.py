@@ -2,7 +2,31 @@ from __future__ import annotations
 
 import pytest
 
-from bench.rodar_benchmark import acertou, percentil, resumir
+import json
+from pathlib import Path
+
+from agent.ferramentas import NOMES_FERRAMENTAS
+from bench.rodar_benchmark import acertou, acertou_pergunta, percentil, resumir
+
+
+def test_caminho_alternativo_tambem_conta_como_acerto():
+    pergunta = {
+        "esperadas": ["listar_pedidos_cliente"],
+        "alternativas": [{"esperadas": ["buscar_pedidos"], "opcionais": ["consultar_pedido"]}],
+    }
+    assert acertou_pergunta(["listar_pedidos_cliente"], pergunta)
+    assert acertou_pergunta(["buscar_pedidos", "consultar_pedido"], pergunta)
+    assert not acertou_pergunta(["listar_pedidos_cliente", "buscar_pedidos"], pergunta)
+    assert not acertou_pergunta(["ranking_vendas"], pergunta)
+
+
+def test_perguntas_so_citam_ferramentas_que_existem():
+    arquivo = Path(__file__).resolve().parent.parent / "bench" / "perguntas.json"
+    perguntas = json.loads(arquivo.read_text(encoding="utf-8"))
+    for q in perguntas:
+        for caminho in [q, *q.get("alternativas", [])]:
+            citadas = set(caminho["esperadas"]) | set(caminho.get("opcionais", []))
+            assert citadas <= NOMES_FERRAMENTAS, q["id"]
 
 
 @pytest.mark.parametrize(

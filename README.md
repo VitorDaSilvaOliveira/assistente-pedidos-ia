@@ -43,7 +43,7 @@ sequenceDiagram
     participant L as LLM (Claude ou Ollama)
     participant D as API da distribuidora
     U->>A: "Qual o status do pedido 1033?"
-    A->>L: pergunta + definição das 3 ferramentas
+    A->>L: pergunta + definição das 8 ferramentas
     L-->>A: chamar consultar_pedido(1033)
     A->>D: GET /pedidos/1033
     D-->>A: JSON do pedido
@@ -58,7 +58,7 @@ sequenceDiagram
 | `agent/` | Ferramentas, loop de tool calling, provedores de LLM (Claude e Ollama), métricas e CLI |
 | `mcp_server/` | As mesmas ferramentas como servidor MCP ([detalhes](mcp_server/README.md)) |
 | `go/` | A API reescrita em Go ([detalhes e resultados](go/README.md)) |
-| `bench/` | Benchmark de LLM (25 perguntas) e teste de carga das APIs |
+| `bench/` | Benchmark de LLM (31 perguntas) e teste de carga das APIs |
 | `tests/` | Testes da API, ferramentas, loop, provedores, MCP e contrato Python × Go |
 
 ### Ferramentas
@@ -68,6 +68,16 @@ sequenceDiagram
 | `consultar_pedido(numero_pedido)` | o usuário informou o número | `GET /pedidos/{numero}` |
 | `verificar_estoque(produto)` | perguntas sobre disponibilidade | `GET /estoque?busca=` |
 | `listar_pedidos_cliente(cliente)` | o usuário só sabe o nome do cliente | `GET /pedidos?cliente=` |
+| `buscar_pedidos(cliente, status, produto, quantidade_minima, valor_minimo, uf, data_inicio, data_fim, limite)` | buscas em todos os pedidos, com filtros combináveis ("pedidos com mais de 20 unidades", "em transporte para SP") | `GET /pedidos/busca` |
+| `listar_pedidos_atrasados(data_referencia)` | "quais pedidos estão atrasados?" | `GET /pedidos/atrasados` |
+| `listar_estoque_baixo(minimo, deposito)` | "o que está acabando?", "o que repor em Curitiba?" | `GET /estoque/baixo` |
+| `ranking_vendas(agrupar_por, data_inicio, data_fim, limite)` | maiores clientes ou produtos mais vendidos | `GET /relatorios/ranking` |
+| `resumo_pedidos_por_status(data_inicio, data_fim)` | quantos pedidos há em cada status | `GET /relatorios/status` |
+
+As 5 últimas têm filtros opcionais. Como o modo `strict` exige todos os parâmetros em
+`required`, os opcionais são declarados como anuláveis (`"type": ["string", "null"]`) e o
+modelo passa `null` no que não quer filtrar. No servidor MCP, que não usa `strict`, eles
+aparecem como parâmetros opcionais comuns.
 
 ## Como rodar
 
@@ -130,9 +140,16 @@ esperadas** (incluindo *não* chamar nenhuma em perguntas fora do escopo ou em t
 prompt injection), a latência total (separando LLM e ferramentas), os tokens e o custo. Os
 resultados ficam em `bench/resultados/`.
 
+Algumas perguntas têm mais de um caminho certo. "O Hotel Vista Serra tem pedido em
+transporte?" pode ser respondida com `listar_pedidos_cliente` ou com
+`buscar_pedidos(cliente, status)`. Nesses casos, `bench/perguntas.json` lista os caminhos
+aceitos em `alternativas`, e qualquer um deles conta como acerto.
+
 ### Resultados: modelos locais (Ollama, CPU, custo zero)
 
 25 perguntas por modelo, rodando 100% na CPU de um notebook (sem GPU dedicada, ~10 tokens/s).
+Medido na primeira versão, com 3 ferramentas; hoje são 8 ferramentas e 31 perguntas
+(6 novas sobre buscas e relatórios), então uma nova rodada pode dar números diferentes.
 Dados completos, com todas as respostas: [docs/benchmark/](docs/benchmark/).
 
 | Modelo | Acerto de ferramenta | Latência p50 | Latência p95 | Tokens médios (in/out) | Custo |
@@ -170,8 +187,8 @@ Dados completos, com todas as respostas: [docs/benchmark/](docs/benchmark/).
 
 ## Python vs. Go na API
 
-Mesmo contrato HTTP, validado por 80 requisições comparadas resposta a resposta
-(`tests/test_contrato_go.py`). Teste de carga com `python -m bench.carga_api`:
+Mesmo contrato HTTP, validado por 97 rotas comparadas resposta a resposta e 15 validações
+de parâmetro (`tests/test_contrato_go.py`). Teste de carga com `python -m bench.carga_api`:
 
 | API | Requisições/s | Latência p50 | Latência p95 | Memória |
 |---|---|---|---|---|

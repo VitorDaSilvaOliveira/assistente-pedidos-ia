@@ -42,6 +42,16 @@ def acertou(chamadas: list[str], esperadas: list[str], opcionais: list[str]) -> 
     return set(esperadas) <= usadas <= set(esperadas) | set(opcionais)
 
 
+def acertou_pergunta(chamadas: list[str], pergunta: dict) -> bool:
+    """Aceita o caminho principal ou qualquer um dos caminhos em "alternativas".
+
+    Ex.: "o Hotel Vista Serra tem pedido em transporte?" pode ser respondida com
+    listar_pedidos_cliente OU com buscar_pedidos(cliente, status). As duas estão certas.
+    """
+    caminhos = [pergunta, *pergunta.get("alternativas", [])]
+    return any(acertou(chamadas, c["esperadas"], c.get("opcionais", [])) for c in caminhos)
+
+
 def percentil(valores: list[float], p: float) -> float:
     """Percentil pelo método nearest-rank (simples e honesto para amostras pequenas)."""
     if not valores:
@@ -109,7 +119,7 @@ def rodar(
                     print(f"[{n}/{total}] {modelo} {q['id']} ERRO: {exc}", flush=True)
                     continue
 
-                ok = acertou(r.ferramentas_usadas, q["esperadas"], q.get("opcionais", []))
+                ok = acertou_pergunta(r.ferramentas_usadas, q)
                 linha.update(
                     situacao=r.situacao,
                     acertou=ok,

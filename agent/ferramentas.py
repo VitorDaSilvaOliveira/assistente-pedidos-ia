@@ -15,8 +15,13 @@ import os
 
 import httpx
 
+STATUS = [
+    "aguardando_pagamento", "em_separacao", "faturado", "em_transporte", "entregue", "cancelado",
+]
+
 # `strict: True` garante que a entrada gerada pelo modelo siga o schema
 # exatamente (exige additionalProperties: false e todos os campos em required).
+# Filtros opcionais, portanto, aceitam null: "type": ["string", "null"].
 FERRAMENTAS: list[dict] = [
     {
         "name": "consultar_pedido",
@@ -79,9 +84,182 @@ FERRAMENTAS: list[dict] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "buscar_pedidos",
+        "description": (
+            "Busca pedidos de TODOS os clientes combinando filtros: cliente, status, produto, "
+            "quantidade mínima de um item, valor mínimo, UF e período. Use para perguntas como "
+            "'pedidos em transporte para SP', 'pedidos com mais de 20 unidades de fita' ou "
+            "'pedidos acima de R$ 1.000 em novembro'. Passe null nos filtros que não quiser "
+            "usar. Retorna o total encontrado e até 'limite' pedidos (mais recentes primeiro), "
+            "com itens e valor total."
+        ),
+        "strict": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "cliente": {
+                    "type": ["string", "null"],
+                    "description": "Nome ou parte do nome do cliente.",
+                },
+                "status": {
+                    "type": ["string", "null"],
+                    "enum": [*STATUS, None],
+                    "description": "Status exato do pedido.",
+                },
+                "produto": {
+                    "type": ["string", "null"],
+                    "description": "Nome ou SKU de um produto que o pedido contém.",
+                },
+                "quantidade_minima": {
+                    "type": ["integer", "null"],
+                    "description": (
+                        "O pedido entra se algum item tiver PELO MENOS esta quantidade "
+                        "(para 'mais de 20', use 21). Com 'produto', vale só para esse produto."
+                    ),
+                },
+                "valor_minimo": {
+                    "type": ["number", "null"],
+                    "description": "Valor total mínimo do pedido, em R$.",
+                },
+                "uf": {
+                    "type": ["string", "null"],
+                    "description": "Sigla do estado do cliente, por exemplo 'SP'.",
+                },
+                "data_inicio": {
+                    "type": ["string", "null"],
+                    "description": "Data do pedido a partir de, no formato aaaa-mm-dd.",
+                },
+                "data_fim": {
+                    "type": ["string", "null"],
+                    "description": "Data do pedido até, no formato aaaa-mm-dd.",
+                },
+                "limite": {
+                    "type": ["integer", "null"],
+                    "description": "Máximo de pedidos retornados (1 a 50; padrão 20).",
+                },
+            },
+            "required": [
+                "cliente", "status", "produto", "quantidade_minima", "valor_minimo",
+                "uf", "data_inicio", "data_fim", "limite",
+            ],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "listar_pedidos_atrasados",
+        "description": (
+            "Lista os pedidos atrasados: ainda não entregues nem cancelados, com a previsão de "
+            "entrega anterior à data de referência. Retorna os dias de atraso de cada um, do "
+            "mais atrasado para o menos. Use para 'quais pedidos estão atrasados?'."
+        ),
+        "strict": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "data_referencia": {
+                    "type": ["string", "null"],
+                    "description": "Data de referência (aaaa-mm-dd). null = hoje.",
+                },
+            },
+            "required": ["data_referencia"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "listar_estoque_baixo",
+        "description": (
+            "Lista produtos com estoque disponível ABAIXO de um mínimo em cada depósito, do "
+            "menor para o maior (inclui os zerados). Use para 'o que está acabando?', 'o que "
+            "precisa repor em Curitiba?' ou 'quais produtos estão zerados?' (mínimo 1)."
+        ),
+        "strict": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "minimo": {
+                    "type": ["integer", "null"],
+                    "description": "Lista o que tiver disponível abaixo deste valor. null = 50.",
+                },
+                "deposito": {
+                    "type": ["string", "null"],
+                    "description": "Filtra um depósito: 'São Paulo', 'Belo Horizonte' ou 'Curitiba'.",
+                },
+            },
+            "required": ["minimo", "deposito"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "ranking_vendas",
+        "description": (
+            "Ranking dos clientes que mais compraram ou dos produtos mais vendidos, por valor "
+            "(R$), com número de pedidos e quantidade. Pedidos cancelados não entram. Use para "
+            "'quem são os maiores clientes?' ou 'qual produto mais vende?'."
+        ),
+        "strict": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "agrupar_por": {
+                    "type": "string",
+                    "enum": ["cliente", "produto"],
+                    "description": "Ranking de clientes ou de produtos.",
+                },
+                "data_inicio": {
+                    "type": ["string", "null"],
+                    "description": "Considera pedidos a partir desta data (aaaa-mm-dd).",
+                },
+                "data_fim": {
+                    "type": ["string", "null"],
+                    "description": "Considera pedidos até esta data (aaaa-mm-dd).",
+                },
+                "limite": {
+                    "type": ["integer", "null"],
+                    "description": "Quantas posições retornar (1 a 50; padrão 10).",
+                },
+            },
+            "required": ["agrupar_por", "data_inicio", "data_fim", "limite"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "resumo_pedidos_por_status",
+        "description": (
+            "Conta os pedidos e soma o valor total em cada status (aguardando pagamento, em "
+            "separação, faturado, em transporte, entregue, cancelado). Use para 'quantos "
+            "pedidos estão em transporte?' ou para uma visão geral da operação."
+        ),
+        "strict": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "data_inicio": {
+                    "type": ["string", "null"],
+                    "description": "Considera pedidos a partir desta data (aaaa-mm-dd).",
+                },
+                "data_fim": {
+                    "type": ["string", "null"],
+                    "description": "Considera pedidos até esta data (aaaa-mm-dd).",
+                },
+            },
+            "required": ["data_inicio", "data_fim"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 NOMES_FERRAMENTAS = {f["name"] for f in FERRAMENTAS}
+
+# Ferramentas de busca/relatório: todas são um GET com os parâmetros na query string.
+# Os parâmetros null são omitidos (a API aplica o padrão).
+ROTAS_CONSULTA = {
+    "buscar_pedidos": "/pedidos/busca",
+    "listar_pedidos_atrasados": "/pedidos/atrasados",
+    "listar_estoque_baixo": "/estoque/baixo",
+    "ranking_vendas": "/relatorios/ranking",
+    "resumo_pedidos_por_status": "/relatorios/status",
+}
 
 
 class ExecutorFerramentas:
@@ -106,6 +284,9 @@ class ExecutorFerramentas:
                 resp = self.http.get("/estoque", params={"busca": entrada["produto"]})
             elif nome == "listar_pedidos_cliente":
                 resp = self.http.get("/pedidos", params={"cliente": entrada["cliente"]})
+            elif nome in ROTAS_CONSULTA:
+                params = {k: v for k, v in entrada.items() if v is not None}
+                resp = self.http.get(ROTAS_CONSULTA[nome], params=params)
             else:
                 return _erro(f"Ferramenta desconhecida: {nome}")
 

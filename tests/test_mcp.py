@@ -8,6 +8,7 @@ import json
 import pytest
 from mcp.client.client import Client
 
+from agent.ferramentas import NOMES_FERRAMENTAS
 from mcp_server import servidor as srv
 
 
@@ -28,12 +29,33 @@ def _texto(resultado) -> str:
     return "".join(c.text for c in resultado.content if c.type == "text")
 
 
-def test_lista_as_tres_ferramentas():
+def test_lista_as_mesmas_ferramentas_do_agente():
     resultado = _rodar(lambda c: c.list_tools())
     nomes = {t.name for t in resultado.tools}
-    assert nomes == {"consultar_pedido", "verificar_estoque", "listar_pedidos_cliente"}
+    assert nomes == NOMES_FERRAMENTAS
     for t in resultado.tools:
         assert len(t.description) > 40
+
+
+def test_filtros_opcionais_no_mcp():
+    resultado = _rodar(lambda c: c.list_tools())
+    busca = next(t for t in resultado.tools if t.name == "buscar_pedidos")
+    assert busca.input_schema.get("required", []) == []
+    assert "quantidade" in busca.input_schema["properties"]["quantidade_minima"]["description"]
+    ranking = next(t for t in resultado.tools if t.name == "ranking_vendas")
+    assert ranking.input_schema["required"] == ["agrupar_por"]
+
+
+def test_chama_buscar_pedidos_so_com_um_filtro():
+    resultado = _rodar(lambda c: c.call_tool("buscar_pedidos", {"quantidade_minima": 21, "limite": 50}))
+    assert not resultado.is_error
+    assert json.loads(_texto(resultado))["total_encontrado"] == 49
+
+
+def test_chama_ranking_vendas():
+    resultado = _rodar(lambda c: c.call_tool("ranking_vendas", {"agrupar_por": "cliente", "limite": 1}))
+    ranking = json.loads(_texto(resultado))["ranking"]
+    assert len(ranking) == 1 and ranking[0]["posicao"] == 1
 
 
 def test_schema_de_entrada_tem_tipos():

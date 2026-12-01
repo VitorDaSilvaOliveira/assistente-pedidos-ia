@@ -41,6 +41,38 @@ def test_listar_pedidos_cliente(executor):
     assert json.loads(conteudo)[0]["cliente"] == "Hotel Vista Serra"
 
 
+def test_buscar_pedidos_ignora_filtros_null(executor):
+    entrada = {
+        "cliente": None, "status": None, "produto": None, "quantidade_minima": 21,
+        "valor_minimo": None, "uf": None, "data_inicio": None, "data_fim": None, "limite": 50,
+    }
+    conteudo, erro = executor.executar("buscar_pedidos", entrada)
+    assert not erro
+    assert json.loads(conteudo)["total_encontrado"] == 49
+
+
+def test_buscar_pedidos_parametro_invalido_vira_erro(executor):
+    entrada = {"status": "atrasado"}
+    conteudo, erro = executor.executar("buscar_pedidos", entrada)
+    assert erro
+    assert "inválidos" in json.loads(conteudo)["erro"]
+
+
+@pytest.mark.parametrize(
+    "nome, entrada",
+    [
+        ("listar_pedidos_atrasados", {"data_referencia": "2026-12-01"}),
+        ("listar_estoque_baixo", {"minimo": None, "deposito": "São Paulo"}),
+        ("ranking_vendas", {"agrupar_por": "produto", "data_inicio": None, "data_fim": None, "limite": 3}),
+        ("resumo_pedidos_por_status", {"data_inicio": None, "data_fim": None}),
+    ],
+)
+def test_ferramentas_de_relatorio(executor, nome, entrada):
+    conteudo, erro = executor.executar(nome, entrada)
+    assert not erro
+    assert json.loads(conteudo)
+
+
 def test_ferramenta_desconhecida(executor):
     _, erro = executor.executar("apagar_tudo", {})
     assert erro

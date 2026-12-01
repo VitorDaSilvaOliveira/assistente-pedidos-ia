@@ -19,9 +19,13 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
+	"net/url"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // driver SQLite em Go puro (não precisa de compilador C)
@@ -55,9 +59,16 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /saude", a.saude)
+	// Rotas literais ("/pedidos/busca") têm prioridade sobre o curinga "/pedidos/{numero}",
+	// independentemente da ordem em que são registradas.
+	mux.HandleFunc("GET /pedidos/busca", a.buscarPedidos)
+	mux.HandleFunc("GET /pedidos/atrasados", a.pedidosAtrasados)
 	mux.HandleFunc("GET /pedidos/{numero}", a.consultarPedido)
 	mux.HandleFunc("GET /pedidos", a.listarPedidosCliente)
 	mux.HandleFunc("GET /estoque", a.verificarEstoque)
+	mux.HandleFunc("GET /estoque/baixo", a.estoqueBaixo)
+	mux.HandleFunc("GET /relatorios/ranking", a.rankingVendas)
+	mux.HandleFunc("GET /relatorios/status", a.resumoPorStatus)
 
 	endereco := fmt.Sprintf(":%d", *porta)
 	log.Printf("API Go ouvindo em http://localhost%s (banco: %s)", endereco, *caminhoDB)
@@ -124,6 +135,180 @@ func (a *app) verificarEstoque(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resultado, err := buscarEstoque(a.db, busca)
+	if err != nil {
+		responderErro(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	responderJSON(w, http.StatusOK, resultado)
+}
+
+func (a *app) buscarPedidos(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	p := &parametros{q: q}
+	f := FiltrosBusca{
+		Cliente:          p.texto("cliente", 2, 0),
+		Status:           p.opcao("status", statusOrdem),
+		Produto:          p.texto("produto", 2, 0),
+		QuantidadeMinima: p.inteiro("quantidade_minima", 1, math.MaxInt),
+		ValorMinimo:      p.decimal("valor_minimo", 0),
+		UF:               p.texto("uf", 2, 2),
+		DataInicio:       p.data("data_inicio"),
+		DataFim:          p.data("data_fim"),
+		Limite:           p.inteiroPadrao("limite", 20, 1, 50),
+	}
+	if p.erro != "" {
+		responderErro(w, http.StatusUnprocessableEntity, p.erro)
+		return
+	}
+	resultado, err := buscarPedidos(a.db, f)
+	responder(w, resultado, err)
+}
+
+func (a *app) pedidosAtrasados(w http.ResponseWriter, r *http.Request) {
+	p := &parametros{q: r.URL.Query()}
+	data := p.data("data_referencia")
+	if p.erro != "" {
+		responderErro(w, http.StatusUnprocessableEntity, p.erro)
+		return
+	}
+	referencia := time.Now()
+	if data != nil {
+		referencia, _ = time.Parse(time.DateOnly, *data) // já validada em p.data
+	}
+	// Só a data importa: zera a hora para o cálculo de dias de atraso.
+	referencia, _ = time.Parse(time.DateOnly, referencia.Format(time.DateOnly))
+	resultado, err := pedidosAtrasados(a.db, referencia)
+	responder(w, resultado, err)
+}
+
+func (a *app) estoqueBaixo(w http.ResponseWriter, r *http.Request) {
+	p := &parametros{q: r.URL.Query()}
+	minimo := p.inteiroPadrao("minimo", 50, 0, math.MaxInt)
+	deposito := p.texto("deposito", 2, 0)
+	if p.erro != "" {
+		responderErro(w, http.StatusUnprocessableEntity, p.erro)
+		return
+	}
+	resultado, err := estoqueBaixo(a.db, minimo, deposito)
+	responder(w, resultado, err)
+}
+
+func (a *app) rankingVendas(w http.ResponseWriter, r *http.Request) {
+	p := &parametros{q: r.URL.Query()}
+	agruparPor := p.opcao("agrupar_por", []string{"cliente", "produto"})
+	inicio, fim := p.data("data_inicio"), p.data("data_fim")
+	limite := p.inteiroPadrao("limite", 10, 1, 50)
+	if p.erro == "" && agruparPor == nil {
+		p.erro = "agrupar_por: obrigatório"
+	}
+	if p.erro != "" {
+		responderErro(w, http.StatusUnprocessableEntity, p.erro)
+		return
+	}
+	resultado, err := rankingVendas(a.db, *agruparPor, inicio, fim, limite)
+	responder(w, resultado, err)
+}
+
+func (a *app) resumoPorStatus(w http.ResponseWriter, r *http.Request) {
+	p := &parametros{q: r.URL.Query()}
+	inicio, fim := p.data("data_inicio"), p.data("data_fim")
+	if p.erro != "" {
+		responderErro(w, http.StatusUnprocessableEntity, p.erro)
+		return
+	}
+	resultado, err := resumoPorStatus(a.db, inicio, fim)
+	responder(w, resultado, err)
+}
+
+// ---------------------------------------------------------------------------
+// Leitura e validação de parâmetros opcionais da query string.
+// Cada método devolve nil quando o parâmetro não veio, e guarda o PRIMEIRO
+// erro encontrado em p.erro (o handler responde 422 com ele, como o FastAPI).
+// ---------------------------------------------------------------------------
+
+type parametros struct {
+	q    url.Values
+	erro string
+}
+
+func (p *parametros) falhar(nome, mensagem string) {
+	if p.erro == "" {
+		p.erro = nome + ": " + mensagem
+	}
+}
+
+// texto valida o tamanho em caracteres; maximo 0 = sem limite.
+func (p *parametros) texto(nome string, minimo, maximo int) *string {
+	if !p.q.Has(nome) {
+		return nil
+	}
+	v := p.q.Get(nome)
+	n := len([]rune(v))
+	if n < minimo || (maximo > 0 && n > maximo) {
+		p.falhar(nome, "tamanho inválido")
+		return nil
+	}
+	return &v
+}
+
+func (p *parametros) opcao(nome string, validas []string) *string {
+	if !p.q.Has(nome) {
+		return nil
+	}
+	v := p.q.Get(nome)
+	if !slices.Contains(validas, v) {
+		p.falhar(nome, "use um destes valores: "+strings.Join(validas, ", "))
+		return nil
+	}
+	return &v
+}
+
+func (p *parametros) inteiro(nome string, minimo, maximo int) *int {
+	if !p.q.Has(nome) {
+		return nil
+	}
+	n, err := strconv.Atoi(p.q.Get(nome))
+	if err != nil || n < minimo || n > maximo {
+		p.falhar(nome, fmt.Sprintf("informe um inteiro entre %d e %d", minimo, maximo))
+		return nil
+	}
+	return &n
+}
+
+func (p *parametros) inteiroPadrao(nome string, padrao, minimo, maximo int) int {
+	if n := p.inteiro(nome, minimo, maximo); n != nil {
+		return *n
+	}
+	return padrao
+}
+
+func (p *parametros) decimal(nome string, minimo float64) *float64 {
+	if !p.q.Has(nome) {
+		return nil
+	}
+	v, err := strconv.ParseFloat(p.q.Get(nome), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < minimo {
+		p.falhar(nome, "número inválido")
+		return nil
+	}
+	return &v
+}
+
+func (p *parametros) data(nome string) *string {
+	if !p.q.Has(nome) {
+		return nil
+	}
+	t, err := time.Parse(time.DateOnly, p.q.Get(nome))
+	if err != nil {
+		p.falhar(nome, "use o formato aaaa-mm-dd")
+		return nil
+	}
+	v := t.Format(time.DateOnly)
+	return &v
+}
+
+// responder escreve 200 com o JSON do resultado, ou 500 se a consulta falhou.
+func responder(w http.ResponseWriter, resultado any, err error) {
 	if err != nil {
 		responderErro(w, http.StatusInternalServerError, err.Error())
 		return

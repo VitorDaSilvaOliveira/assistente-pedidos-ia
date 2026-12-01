@@ -1,8 +1,9 @@
 # Servidor MCP da Distribuidora Horizonte
 
-Expõe as 3 ferramentas do assistente (`consultar_pedido`, `verificar_estoque`,
-`listar_pedidos_cliente`) pelo **Model Context Protocol**, para que qualquer cliente MCP
-(Claude Desktop, Claude Code, IDEs) possa usá-las.
+Expõe as 8 ferramentas do assistente (consulta de pedido, estoque e pedidos por cliente,
+busca de pedidos com filtros, pedidos atrasados, estoque baixo, ranking de vendas e resumo
+por status) pelo **Model Context Protocol**, para que qualquer cliente MCP (Claude Desktop,
+Claude Code, IDEs) possa usá-las. A lista completa está no [README principal](../README.md#ferramentas).
 
 ## Agente (`agent/`) vs. servidor MCP: qual a diferença?
 
