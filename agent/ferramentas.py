@@ -89,7 +89,9 @@ class ExecutorFerramentas:
 
     def __init__(self, http: httpx.Client | None = None, base_url: str | None = None):
         self.http = http or httpx.Client(
-            base_url=base_url or os.getenv("API_URL", "http://localhost:8000"),
+            # 127.0.0.1 em vez de "localhost": no Windows, "localhost" tenta IPv6 primeiro
+            # e só cai para IPv4 depois de ~2 s, o que distorcia a latência das ferramentas.
+            base_url=base_url or os.getenv("API_URL", "http://127.0.0.1:8000"),
             timeout=10.0,
         )
 

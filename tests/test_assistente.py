@@ -6,8 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent.assistente import BETA_FALLBACK, Assistente
+from agent.assistente import Assistente
 from agent.precos import custo_usd
+from agent.provedores import BETA_FALLBACK
 
 
 def _resposta(conteudo, stop_reason, modelo="claude-haiku-5-5", tin=1000, tout=100, cache=0):

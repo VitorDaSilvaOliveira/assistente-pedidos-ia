@@ -4,6 +4,7 @@ Uso:
     python -m agent                               # modo conversa
     python -m agent "Qual o status do pedido 1005?"  # pergunta única
     python -m agent --modelo claude-haiku-5-5 --debug
+    python -m agent --modelo ollama/qwen3:4b          # modelo local, grátis
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import json
 import sys
 
 import anthropic
+import httpx
 from dotenv import load_dotenv
 
 from agent.assistente import Assistente, Resultado
@@ -40,6 +42,13 @@ def responder(assistente: Assistente, pergunta: str, debug: bool) -> None:
     except anthropic.APIStatusError as exc:
         print(f"Erro da API da Anthropic ({exc.status_code}): {exc.message}\n")
         return
+    except httpx.ConnectError:
+        print("Não consegui conectar. Confira se o Ollama está rodando (ollama serve) "
+              "e se o modelo foi baixado (ollama pull <modelo>).\n")
+        return
+    except httpx.HTTPStatusError as exc:
+        print(f"Erro do Ollama ({exc.response.status_code}): {exc.response.text}\n")
+        return
 
     print(f"\nAssistente: {r.resposta}")
     print(resumo_metricas(r))
@@ -57,7 +66,10 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Assistente de pedidos e estoque")
     parser.add_argument("pergunta", nargs="*", help="pergunta única (sem ela, abre o chat)")
-    parser.add_argument("--modelo", help="ex.: claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5")
+    parser.add_argument(
+        "--modelo",
+        help="ex.: claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5 ou ollama/qwen3:4b",
+    )
     parser.add_argument("--esforco", choices=["low", "medium", "high", "xhigh", "max"])
     parser.add_argument("--debug", action="store_true", help="mostra cada chamada de ferramenta")
     args = parser.parse_args()

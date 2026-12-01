@@ -41,7 +41,10 @@ def custo_usd(
     """Custo em dólares de uma chamada. None se o modelo não estiver na tabela.
 
     Observação: output_tokens já inclui os tokens de raciocínio (thinking).
+    Modelos locais (ollama/...) não têm custo por token.
     """
+    if modelo.startswith("ollama/"):
+        return 0.0
     preco = PRECOS.get(modelo)
     if preco is None:
         return None

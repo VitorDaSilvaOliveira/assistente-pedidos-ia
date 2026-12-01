@@ -1,4 +1,5 @@
 anthropic>=2.15,<3
+mcp>=2.3,<3
 fastapi>=0.165
 uvicorn[standard]>=0.55
 httpx>=0.29

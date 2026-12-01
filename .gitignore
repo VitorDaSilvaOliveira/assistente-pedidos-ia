@@ -8,6 +8,10 @@ __pycache__/
 venv/
 .pytest_cache/
 
+# binário da API em Go (gerado por go build)
+*.exe
+go/api-go
+
 # banco gerado automaticamente
 dados/
 

@@ -1,14 +1,61 @@
-# Fase 3: servidor MCP (a fazer)
+# Servidor MCP da Distribuidora Horizonte
 
-Objetivo: expor as mesmas 3 ferramentas (`consultar_pedido`, `verificar_estoque`,
-`listar_pedidos_cliente`) como um servidor **MCP (Model Context Protocol)**, para que
-qualquer cliente compatível (Claude Desktop, Claude Code, IDEs) possa usá-las.
+Expõe as 3 ferramentas do assistente (`consultar_pedido`, `verificar_estoque`,
+`listar_pedidos_cliente`) pelo **Model Context Protocol**, para que qualquer cliente MCP
+(Claude Desktop, Claude Code, IDEs) possa usá-las.
 
-Plano:
-1. `pip install mcp` (SDK oficial de MCP para Python).
-2. Criar `mcp_server/servidor.py` com o `FastMCP`, registrando uma função por ferramenta.
-   Reaproveitar `agent.ferramentas.ExecutorFerramentas` para não duplicar a lógica.
-3. Rodar via stdio e registrar no Claude Desktop/Claude Code.
-4. Gravar um GIF da demo para `docs/` e explicar no README principal a diferença:
-   - **Fase 1:** nosso código controla o loop (decide quando chamar o modelo e as ferramentas).
-   - **Fase 3:** o cliente MCP controla o loop; nós só fornecemos as ferramentas.
+## Agente (`agent/`) vs. servidor MCP: qual a diferença?
+
+| | `agent/` (fase 1) | `mcp_server/` (fase 3) |
+|---|---|---|
+| Quem controla o loop | **nosso código** (chama o modelo, executa ferramentas) | **o cliente MCP** (ex.: Claude Desktop) |
+| Quem escolhe o modelo | nós (`--modelo`) | o usuário, no cliente |
+| Quem paga o LLM | nós (API) ou ninguém (Ollama) | o plano do usuário no cliente |
+| O que nós fornecemos | o assistente inteiro | só as ferramentas |
+
+O servidor é um **adaptador fino** na frente da API REST: não acessa o banco, só chama a
+mesma API que o agente usa (Python na porta 8000 ou Go na 8001, via `API_URL`).
+Falhas previstas (pedido inexistente, API fora do ar) viram `ToolError`, que chega ao
+cliente como `isError: true` com a mensagem.
+
+## Como rodar
+
+1. Suba a API (em um terminal separado):
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m uvicorn api.main:app
+   ```
+
+2. Conecte o servidor a um cliente MCP. Troque `CAMINHO` pelo caminho completo da pasta do projeto.
+
+   **Claude Code:**
+
+   ```powershell
+   claude mcp add distribuidora -- "CAMINHO\.venv\Scripts\python.exe" "CAMINHO\mcp_server\servidor.py"
+   ```
+
+   **Claude Desktop:** em *Settings → Developer → Edit Config*, adicione ao `claude_desktop_config.json`:
+
+   ```json
+   {
+     "mcpServers": {
+       "distribuidora": {
+         "command": "CAMINHO\\.venv\\Scripts\\python.exe",
+         "args": ["CAMINHO\\mcp_server\\servidor.py"]
+       }
+     }
+   }
+   ```
+
+   Reinicie o Claude Desktop e pergunte, por exemplo: *"Qual o código de rastreio do pedido 1033?"*
+
+3. Para depurar sem cliente nenhum, use o MCP Inspector oficial:
+
+   ```powershell
+   npx @modelcontextprotocol/inspector "CAMINHO\.venv\Scripts\python.exe" "CAMINHO\mcp_server\servidor.py"
+   ```
+
+## Testes
+
+`tests/test_mcp.py` conecta um cliente MCP real ao servidor (em memória) e verifica a lista de
+ferramentas, os schemas, as chamadas e o tratamento de erro.

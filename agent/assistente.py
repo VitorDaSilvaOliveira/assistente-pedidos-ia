@@ -2,13 +2,14 @@
 
 Fluxo de uma pergunta:
     1. envia pergunta + definição das ferramentas ao modelo;
-    2. se stop_reason == "tool_use": executa as ferramentas pedidas e devolve
-       os resultados (tool_result) ao modelo;
-    3. repete até o modelo responder em texto (end_turn) ou atingir o limite
-       de iterações.
+    2. se o modelo pedir ferramentas: executa cada uma e devolve os resultados;
+    3. repete até o modelo responder em texto ou atingir o limite de iterações.
 
 Cada chamada ao LLM e cada execução de ferramenta é cronometrada, e o uso de
 tokens de cada resposta é convertido em custo (US$) pela tabela de preços.
+
+O loop não conhece detalhes de nenhuma API de LLM: isso fica nos provedores
+(`agent/provedores.py`), então o mesmo código funciona com Claude ou Ollama.
 """
 
 from __future__ import annotations
@@ -18,18 +19,12 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-import anthropic
-
 from agent.ferramentas import FERRAMENTAS, ExecutorFerramentas
 from agent.precos import custo_usd
+from agent.provedores import Provedor, criar_provedor
 
 MODELO_PADRAO = "claude-opus-5-5"
 ESFORCO_PADRAO = "low"  # perguntas curtas de consulta não precisam de raciocínio longo
-
-# Modelos que aceitam fallback automático no servidor caso o modelo principal
-# recuse uma requisição (o Haiku não tem esse recurso).
-MODELOS_COM_FALLBACK = {"claude-opus-5-5", "claude-sonnet-5-5"}
-BETA_FALLBACK = "server-side-fallback-2026-07-01"
 
 PROMPT_SISTEMA = """\
 Você é o assistente virtual da Distribuidora Horizonte, uma distribuidora fictícia \
@@ -68,7 +63,7 @@ class ChamadaLLM:
     output_tokens: int
     cache_read_tokens: int
     cache_write_tokens: int
-    stop_reason: str | None
+    situacao: str
 
     @property
     def custo_usd(self) -> float | None:
@@ -145,10 +140,11 @@ class Assistente:
         esforco: str | None = None,
         executor: ExecutorFerramentas | None = None,
         max_iteracoes: int = 6,
+        provedor: Provedor | None = None,
     ):
-        self.client = client or anthropic.Anthropic()
         self.modelo = modelo or os.getenv("MODELO", MODELO_PADRAO)
         self.esforco = esforco or os.getenv("ESFORCO", ESFORCO_PADRAO)
+        self.provedor = provedor or criar_provedor(self.modelo, self.esforco, client)
         self.executor = executor or ExecutorFerramentas()
         self.max_iteracoes = max_iteracoes
         self.mensagens: list[dict] = []
@@ -156,28 +152,6 @@ class Assistente:
     def nova_conversa(self) -> None:
         self.mensagens = []
 
-    # -- uma chamada ao modelo --------------------------------------------
-    def _chamar_modelo(self):
-        params = dict(
-            model=self.modelo,
-            max_tokens=16000,
-            system=PROMPT_SISTEMA,
-            tools=FERRAMENTAS,
-            messages=self.mensagens,
-            output_config={"effort": self.esforco},
-            # Cache automático do prefixo (ferramentas + system + histórico).
-            # Só vale a partir de um tamanho mínimo de prompt; veja o README.
-            cache_control={"type": "ephemeral"},
-        )
-        if self.modelo in MODELOS_COM_FALLBACK:
-            # Se o modelo recusar por política de segurança, o próprio servidor
-            # refaz a requisição em um modelo alternativo ("default" = escolha automática).
-            return self.client.beta.messages.create(
-                betas=[BETA_FALLBACK], fallbacks="default", **params
-            )
-        return self.client.messages.create(**params)
-
-    # -- loop principal ----------------------------------------------------
     def perguntar(self, pergunta: str) -> Resultado:
         resultado = Resultado(pergunta=pergunta)
         inicio = time.perf_counter()
@@ -185,71 +159,51 @@ class Assistente:
 
         for _ in range(self.max_iteracoes):
             t0 = time.perf_counter()
-            resposta = self._chamar_modelo()
-            uso = resposta.usage
+            turno = self.provedor.chamar(PROMPT_SISTEMA, FERRAMENTAS, self.mensagens)
             resultado.chamadas_llm.append(
                 ChamadaLLM(
-                    modelo=resposta.model,  # quem respondeu de fato (pode ser o fallback)
+                    modelo=turno.modelo,
                     duracao_s=time.perf_counter() - t0,
-                    input_tokens=uso.input_tokens,
-                    output_tokens=uso.output_tokens,
-                    cache_read_tokens=uso.cache_read_input_tokens or 0,
-                    cache_write_tokens=uso.cache_creation_input_tokens or 0,
-                    stop_reason=resposta.stop_reason,
+                    input_tokens=turno.input_tokens,
+                    output_tokens=turno.output_tokens,
+                    cache_read_tokens=turno.cache_read_tokens,
+                    cache_write_tokens=turno.cache_write_tokens,
+                    situacao=turno.situacao,
                 )
             )
+            self.mensagens.append(turno.mensagem)
 
-            # Guardamos o conteúdo COMPLETO (inclusive blocos de raciocínio),
-            # sem editar: o modelo precisa recebê-lo de volta intacto.
-            self.mensagens.append({"role": "assistant", "content": resposta.content})
-
-            if resposta.stop_reason == "tool_use":
-                self.mensagens.append(
-                    {"role": "user", "content": self._executar_ferramentas(resposta, resultado)}
-                )
+            if turno.situacao == "ferramentas":
+                resultados = [self._executar(c, resultado) for c in turno.chamadas]
+                self.mensagens.extend(self.provedor.mensagens_resultados(resultados))
                 continue
 
-            if resposta.stop_reason == "pause_turn":
+            if turno.situacao == "pausa":
                 continue
 
-            resultado.resposta = _texto(resposta)
-            if resposta.stop_reason == "max_tokens":
+            resultado.resposta = turno.texto
+            if turno.situacao == "max_tokens":
                 resultado.situacao = "max_tokens"
-            elif resposta.stop_reason == "refusal":
+            elif turno.situacao == "recusa":
                 resultado.situacao = "recusa"
                 resultado.resposta = resultado.resposta or "Não posso ajudar com esse pedido."
             break
         else:
             resultado.situacao = "limite_iteracoes"
-            resultado.resposta = (
-                "Não consegui concluir a consulta. Tente reformular a pergunta."
-            )
+            resultado.resposta = "Não consegui concluir a consulta. Tente reformular a pergunta."
 
         resultado.latencia_total_s = time.perf_counter() - inicio
         return resultado
 
-    def _executar_ferramentas(self, resposta, resultado: Resultado) -> list[dict]:
-        """Executa TODAS as ferramentas pedidas e devolve os resultados numa única mensagem."""
-        tool_results = []
-        for bloco in resposta.content:
-            if bloco.type != "tool_use":
-                continue
-            t0 = time.perf_counter()
-            conteudo, erro = self.executor.executar(bloco.name, dict(bloco.input))
-            resultado.chamadas_ferramentas.append(
-                ChamadaFerramenta(
-                    nome=bloco.name,
-                    entrada=dict(bloco.input),
-                    duracao_s=time.perf_counter() - t0,
-                    erro=erro,
-                )
+    def _executar(self, chamada, resultado: Resultado):
+        t0 = time.perf_counter()
+        conteudo, erro = self.executor.executar(chamada.nome, chamada.entrada)
+        resultado.chamadas_ferramentas.append(
+            ChamadaFerramenta(
+                nome=chamada.nome,
+                entrada=chamada.entrada,
+                duracao_s=time.perf_counter() - t0,
+                erro=erro,
             )
-            item = {"type": "tool_result", "tool_use_id": bloco.id, "content": conteudo}
-            if erro:
-                item["is_error"] = True
-            tool_results.append(item)
-        return tool_results
-
-
-def _texto(resposta) -> str:
-    return "\n".join(b.text for b in resposta.content if b.type == "text").strip()
+        )
+        return chamada, conteudo, erro

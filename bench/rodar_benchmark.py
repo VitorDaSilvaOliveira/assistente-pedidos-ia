@@ -1,8 +1,8 @@
 """Benchmark: acerto na escolha de ferramentas, latência e custo por modelo.
 
-ATENÇÃO: cada execução faz chamadas reais (e pagas) à API da Anthropic.
-Com as 25 perguntas e os 3 modelos, o custo costuma ficar em centavos de dólar,
-mas confira o resumo impresso ao final.
+ATENÇÃO: com modelos Claude, cada execução faz chamadas reais (e pagas) à API da
+Anthropic. Com as 25 perguntas e os 3 modelos, o custo costuma ficar em centavos de
+dólar; confira o resumo impresso ao final. Modelos "ollama/..." rodam localmente, de graça.
 
 Pré-requisito: a API da distribuidora rodando (uvicorn api.main:app).
 
@@ -10,6 +10,7 @@ Uso:
     python -m bench.rodar_benchmark
     python -m bench.rodar_benchmark --modelos claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5
     python -m bench.rodar_benchmark --limite 5          # teste rápido
+    python -m bench.rodar_benchmark --modelos ollama/qwen3:4b   # grátis
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import math
 import os
 import statistics
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -50,7 +52,7 @@ def percentil(valores: list[float], p: float) -> float:
 
 
 def checar_api() -> None:
-    url = os.getenv("API_URL", "http://localhost:8000")
+    url = os.getenv("API_URL", "http://127.0.0.1:8000")
     try:
         httpx.get(f"{url}/saude", timeout=3).raise_for_status()
     except httpx.HTTPError:
@@ -58,12 +60,29 @@ def checar_api() -> None:
                  "Suba com: uvicorn api.main:app")
 
 
-def rodar(modelos: list[str], esforco: str | None, repeticoes: int, limite: int | None) -> list[dict]:
+CAMPOS_CSV = [
+    "modelo", "esforco", "repeticao", "id", "categoria", "pergunta", "esperadas",
+    "situacao", "acertou", "ferramentas", "modelos_que_responderam", "iteracoes_llm",
+    "latencia_total_s", "latencia_llm_s", "latencia_ferramentas_s",
+    "input_tokens", "output_tokens", "cache_read_tokens", "custo_usd", "resposta",
+]
+
+
+def rodar(
+    modelos: list[str],
+    esforco: str | None,
+    repeticoes: int,
+    limite: int | None,
+    ao_registrar: Callable[[dict], None] = lambda linha: None,
+) -> list[dict]:
+    """Roda as perguntas e chama `ao_registrar` a cada resultado (para salvar na hora)."""
     perguntas = json.loads((PASTA / "perguntas.json").read_text(encoding="utf-8"))
     if limite:
         perguntas = perguntas[:limite]
 
-    client = anthropic.Anthropic()
+    # Só cria o cliente da Anthropic (e exige a chave) se algum modelo Claude for usado.
+    usa_claude = any(not m.startswith("ollama/") for m in modelos)
+    client = anthropic.Anthropic() if usa_claude else None
     linhas = []
     total = len(modelos) * len(perguntas) * repeticoes
     n = 0
@@ -74,7 +93,7 @@ def rodar(modelos: list[str], esforco: str | None, repeticoes: int, limite: int 
                 assistente = Assistente(client=client, modelo=modelo, esforco=esforco)
                 linha = {
                     "modelo": modelo,
-                    "esforco": assistente.esforco,
+                    "esforco": assistente.provedor.descricao_esforco,
                     "repeticao": rep + 1,
                     "id": q["id"],
                     "categoria": q["categoria"],
@@ -83,10 +102,11 @@ def rodar(modelos: list[str], esforco: str | None, repeticoes: int, limite: int 
                 }
                 try:
                     r = assistente.perguntar(q["pergunta"])
-                except anthropic.APIError as exc:
+                except (anthropic.APIError, httpx.HTTPError) as exc:
                     linha.update(situacao=f"erro_api: {exc}", acertou=False)
                     linhas.append(linha)
-                    print(f"[{n}/{total}] {modelo} {q['id']} ERRO: {exc}")
+                    ao_registrar(linha)
+                    print(f"[{n}/{total}] {modelo} {q['id']} ERRO: {exc}", flush=True)
                     continue
 
                 ok = acertou(r.ferramentas_usadas, q["esperadas"], q.get("opcionais", []))
@@ -106,9 +126,10 @@ def rodar(modelos: list[str], esforco: str | None, repeticoes: int, limite: int 
                     resposta=r.resposta,
                 )
                 linhas.append(linha)
+                ao_registrar(linha)
                 marca = "OK " if ok else "ERR"
                 print(f"[{n}/{total}] {marca} {modelo} {q['id']} "
-                      f"{r.latencia_total_s:.2f}s {r.ferramentas_usadas}")
+                      f"{r.latencia_total_s:.2f}s {r.ferramentas_usadas}", flush=True)
     return linhas
 
 
@@ -117,8 +138,8 @@ def resumir(linhas: list[dict]) -> str:
            "| Tokens médios (in/out) | Custo médio/pergunta | Custo total |")
     sep = "|---|---|---|---|---|---|---|---|"
     saida = [cab, sep]
-    for modelo in dict.fromkeys(l["modelo"] for l in linhas):
-        ls = [l for l in linhas if l["modelo"] == modelo]
+    for modelo, esforco in dict.fromkeys((l["modelo"], l["esforco"]) for l in linhas):
+        ls = [l for l in linhas if l["modelo"] == modelo and l["esforco"] == esforco]
         validas = [l for l in ls if "latencia_total_s" in l]
         lat = [l["latencia_total_s"] for l in validas]
         custos = [l["custo_usd"] for l in validas if l["custo_usd"] is not None]
@@ -126,7 +147,7 @@ def resumir(linhas: list[dict]) -> str:
         tin = statistics.mean(l["input_tokens"] for l in validas) if validas else 0
         tout = statistics.mean(l["output_tokens"] for l in validas) if validas else 0
         saida.append(
-            f"| {modelo} | {ls[0]['esforco']} | {acerto:.0%} ({sum(bool(l['acertou']) for l in ls)}/{len(ls)}) "
+            f"| {modelo} | {esforco} | {acerto:.0%} ({sum(bool(l['acertou']) for l in ls)}/{len(ls)}) "
             f"| {percentil(lat, 50):.2f}s | {percentil(lat, 95):.2f}s "
             f"| {tin:.0f} / {tout:.0f} "
             f"| US$ {statistics.mean(custos) if custos else float('nan'):.5f} "
@@ -147,18 +168,32 @@ def main() -> None:
     args = parser.parse_args()
 
     checar_api()
-    linhas = rodar(args.modelos, args.esforco, args.repeticoes, args.limite)
 
     pasta_res = PASTA / "resultados"
     pasta_res.mkdir(exist_ok=True)
     carimbo = datetime.now().strftime("%Y%m%d-%H%M%S")
+    caminho_csv = pasta_res / f"detalhes-{carimbo}.csv"
+    print(f"Salvando cada resultado em {caminho_csv}\n", flush=True)
 
-    campos = list(dict.fromkeys(k for l in linhas for k in l))
-    with open(pasta_res / f"detalhes-{carimbo}.csv", "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.DictWriter(f, fieldnames=campos)
+    # O CSV é gravado linha a linha: se a execução for interrompida (Ctrl+C, queda
+    # de energia, timeout), o que já rodou não se perde.
+    linhas: list[dict] = []
+    with open(caminho_csv, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=CAMPOS_CSV, extrasaction="ignore")
         w.writeheader()
-        w.writerows(linhas)
 
+        def registrar(linha: dict) -> None:
+            linhas.append(linha)
+            w.writerow(linha)
+            f.flush()
+
+        try:
+            rodar(args.modelos, args.esforco, args.repeticoes, args.limite, registrar)
+        except KeyboardInterrupt:
+            print("\nInterrompido. Resumindo o que já foi executado...")
+
+    if not linhas:
+        return
     tabela = resumir(linhas)
     (pasta_res / f"resumo-{carimbo}.md").write_text(tabela + "\n", encoding="utf-8")
 
