@@ -26,9 +26,17 @@ cliente como `isError: true` com a mensagem.
    .\.venv\Scripts\python.exe -m uvicorn api.main:app
    ```
 
-2. Conecte o servidor a um cliente MCP. Troque `CAMINHO` pelo caminho completo da pasta do projeto.
+2. Conecte o servidor a um cliente MCP.
 
-   **Claude Code:**
+   **Claude Code (automático):** o projeto já traz um [`.mcp.json`](../.mcp.json) na raiz.
+   Basta abrir o Claude Code na pasta do projeto (com o `.venv` criado) e aprovar o servidor
+   `distribuidora` quando ele perguntar. No Linux/macOS, troque no arquivo
+   `.venv\\Scripts\\python.exe` por `.venv/bin/python` e `mcp_server\\servidor.py` por
+   `mcp_server/servidor.py`.
+
+   Nas opções manuais abaixo, troque `CAMINHO` pelo caminho completo da pasta do projeto.
+
+   **Claude Code (manual):**
 
    ```powershell
    claude mcp add distribuidora -- "CAMINHO\.venv\Scripts\python.exe" "CAMINHO\mcp_server\servidor.py"

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "distribuidora": {
+      "command": ".venv\\Scripts\\python.exe",
+      "args": ["mcp_server\\servidor.py"]
+    }
+  }
+}

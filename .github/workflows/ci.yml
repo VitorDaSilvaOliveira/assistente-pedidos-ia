@@ -1,0 +1,79 @@
+# CI: roda a cada push e pull request. Nenhum job chama API paga (o LLM é simulado nos testes).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Testes Python (API, ferramentas, loop, MCP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt
+
+      - name: Rodar testes
+        run: pytest -v
+
+  go:
+    name: API em Go (build + contrato com a versão Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+
+      - name: Formatação (gofmt)
+        working-directory: go
+        run: |
+          nao_formatados=$(gofmt -l .)
+          if [ -n "$nao_formatados" ]; then
+            echo "Arquivos fora do padrão gofmt:"; echo "$nao_formatados"; exit 1
+          fi
+
+      - name: go vet e build
+        working-directory: go
+        run: |
+          go vet ./...
+          go build -o api-go .
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Instalar dependências Python
+        run: pip install -r requirements.txt
+
+      - name: Gerar o banco fictício
+        run: python -m api.seed
+
+      - name: Subir a API Go na porta 8001
+        working-directory: go
+        run: |
+          ./api-go -porta 8001 > ../api-go.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8001/saude && exit 0
+            sleep 1
+          done
+          echo "A API Go não respondeu:"; cat ../api-go.log; exit 1
+
+      - name: Teste de contrato Python x Go
+        env:
+          GO_API_URL: http://127.0.0.1:8001
+        run: pytest tests/test_contrato_go.py -v

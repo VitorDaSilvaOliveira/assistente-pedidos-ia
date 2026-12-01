@@ -1,5 +1,7 @@
 # Assistente de Pedidos e Estoque com IA (tool calling + MCP + Go)
 
+[![CI](https://github.com/VitorDaSilvaOliveira/assistente-pedidos-ia/actions/workflows/ci.yml/badge.svg)](https://github.com/VitorDaSilvaOliveira/assistente-pedidos-ia/actions/workflows/ci.yml)
+
 Protótipo de um assistente para uma **distribuidora fictícia** (Distribuidora Horizonte) que
 responde perguntas em linguagem natural, como *"o pedido 1033 já saiu?"* ou *"tem fita
 adesiva em Curitiba?"*. Um LLM decide **qual ferramenta chamar**; o código executa a
@@ -110,6 +112,10 @@ Assistente: O pedido 1033 (Cafeteria Grão Nobre) está em transporte ... rastre
 ```powershell
 pytest
 ```
+
+O mesmo roda no GitHub Actions a cada push ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
+um job com os testes Python e outro que compila a API em Go, sobe o binário e roda o teste de
+contrato Python × Go contra ele.
 
 ## Benchmark de LLM: acerto, latência e custo por modelo
 
