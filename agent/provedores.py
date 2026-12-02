@@ -156,6 +156,7 @@ class ProvedorOllama:
         if pensar is None and os.getenv("OLLAMA_THINK"):
             pensar = os.getenv("OLLAMA_THINK", "").lower() in {"1", "true", "sim"}
         self.pensar = pensar
+        self.num_ctx = int(os.getenv("OLLAMA_NUM_CTX", "16384"))
         self._contador = 0
 
     @property
@@ -183,7 +184,10 @@ class ProvedorOllama:
             "messages": [{"role": "system", "content": sistema}, *mensagens],
             "tools": self.converter_ferramentas(ferramentas),
             "stream": False,
-            "options": {"temperature": 0},
+            # num_ctx: o padrão do Ollama (4096 tokens) não comporta as 8 ferramentas mais
+            # o resultado de uma busca grande, e o Ollama CORTA o início da conversa (o
+            # prompt de sistema) sem avisar. 16k cabe com folga; só ocupa mais RAM.
+            "options": {"temperature": 0, "num_ctx": self.num_ctx},
         }
         if self.pensar is not None:
             corpo["think"] = self.pensar

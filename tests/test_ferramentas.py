@@ -51,6 +51,21 @@ def test_buscar_pedidos_ignora_filtros_null(executor):
     assert json.loads(conteudo)["total_encontrado"] == 49
 
 
+@pytest.mark.parametrize("pedido, exibidos", [(None, 10), (50, 20), (3, 3)])
+def test_buscar_pedidos_limita_o_que_o_modelo_le(executor, pedido, exibidos):
+    conteudo, _ = executor.executar("buscar_pedidos", {"limite": pedido})
+    dados = json.loads(conteudo)
+    assert dados["total_encontrado"] == 60, "o total continua completo"
+    assert len(dados["pedidos"]) == exibidos
+
+
+def test_resumo_por_status_entrega_total_somado(executor):
+    conteudo, _ = executor.executar("resumo_pedidos_por_status", {"data_inicio": None, "data_fim": None})
+    dados = json.loads(conteudo)
+    assert dados["total_pedidos"] == 60
+    assert dados["total_pedidos"] == sum(s["pedidos"] for s in dados["por_status"])
+
+
 def test_buscar_pedidos_parametro_invalido_vira_erro(executor):
     entrada = {"status": "atrasado"}
     conteudo, erro = executor.executar("buscar_pedidos", entrada)

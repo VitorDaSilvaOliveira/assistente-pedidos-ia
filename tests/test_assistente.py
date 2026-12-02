@@ -70,7 +70,7 @@ def test_loop_executa_ferramenta_e_devolve_resultado(executor):
     tool_msg = assistente.mensagens[2]
     assert tool_msg["role"] == "user"
     assert tool_msg["content"][0]["tool_use_id"] == "tu_1"
-    assert '"numero": 1001' in tool_msg["content"][0]["content"]
+    assert '"numero":1001' in tool_msg["content"][0]["content"]
 
 
 def test_varias_ferramentas_na_mesma_resposta_viram_uma_mensagem(executor):

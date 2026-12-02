@@ -19,6 +19,12 @@ STATUS = [
     "aguardando_pagamento", "em_separacao", "faturado", "em_transporte", "entregue", "cancelado",
 ]
 
+# Cada pedido no resultado custa ~115 tokens para o modelo ler. 50 pedidos (~5.800 tokens)
+# levavam vários minutos num modelo local na CPU e encarecem cada chamada ao Claude.
+# A API aceita até 50; para o modelo, limitamos a 20 e o "total_encontrado" diz o resto.
+LIMITE_BUSCA_PADRAO = 10
+LIMITE_BUSCA_MAX = 20
+
 # `strict: True` garante que a entrada gerada pelo modelo siga o schema
 # exatamente (exige additionalProperties: false e todos os campos em required).
 # Filtros opcionais, portanto, aceitam null: "type": ["string", "null"].
@@ -91,8 +97,8 @@ FERRAMENTAS: list[dict] = [
             "quantidade mínima de um item, valor mínimo, UF e período. Use para perguntas como "
             "'pedidos em transporte para SP', 'pedidos com mais de 20 unidades de fita' ou "
             "'pedidos acima de R$ 1.000 em novembro'. Passe null nos filtros que não quiser "
-            "usar. Retorna o total encontrado e até 'limite' pedidos (mais recentes primeiro), "
-            "com itens e valor total."
+            "usar (filtro null = sem restrição; datas null = todo o período). Retorna o total "
+            "encontrado e até 'limite' pedidos (mais recentes primeiro), com itens e valor total."
         ),
         "strict": True,
         "input_schema": {
@@ -136,7 +142,10 @@ FERRAMENTAS: list[dict] = [
                 },
                 "limite": {
                     "type": ["integer", "null"],
-                    "description": "Máximo de pedidos retornados (1 a 50; padrão 20).",
+                    "description": (
+                        f"Máximo de pedidos retornados (1 a {LIMITE_BUSCA_MAX}; padrão "
+                        f"{LIMITE_BUSCA_PADRAO}). O total encontrado vem sempre completo."
+                    ),
                 },
             },
             "required": [
@@ -195,7 +204,8 @@ FERRAMENTAS: list[dict] = [
         "description": (
             "Ranking dos clientes que mais compraram ou dos produtos mais vendidos, por valor "
             "(R$), com número de pedidos e quantidade. Pedidos cancelados não entram. Use para "
-            "'quem são os maiores clientes?' ou 'qual produto mais vende?'."
+            "'quem são os maiores clientes?' ou 'qual produto mais vende?'. Com as datas null, "
+            "considera todo o histórico."
         ),
         "strict": True,
         "input_schema": {
@@ -228,7 +238,9 @@ FERRAMENTAS: list[dict] = [
         "description": (
             "Conta os pedidos e soma o valor total em cada status (aguardando pagamento, em "
             "separação, faturado, em transporte, entregue, cancelado). Use para 'quantos "
-            "pedidos estão em transporte?' ou para uma visão geral da operação."
+            "pedidos existem?', 'quantos estão em transporte?' ou uma visão geral da operação. "
+            "Com as datas null, considera TODOS os pedidos: não pergunte o período ao usuário "
+            "se ele não citou um."
         ),
         "strict": True,
         "input_schema": {
@@ -286,6 +298,9 @@ class ExecutorFerramentas:
                 resp = self.http.get("/pedidos", params={"cliente": entrada["cliente"]})
             elif nome in ROTAS_CONSULTA:
                 params = {k: v for k, v in entrada.items() if v is not None}
+                if nome == "buscar_pedidos":
+                    limite = int(params.get("limite") or LIMITE_BUSCA_PADRAO)
+                    params["limite"] = max(1, min(limite, LIMITE_BUSCA_MAX))
                 resp = self.http.get(ROTAS_CONSULTA[nome], params=params)
             else:
                 return _erro(f"Ferramenta desconhecida: {nome}")
@@ -300,9 +315,22 @@ class ExecutorFerramentas:
 
         dados = resp.json()
         if dados == []:
-            return json.dumps({"resultado": "nenhum registro encontrado"}, ensure_ascii=False), False
-        return json.dumps(dados, ensure_ascii=False), False
+            return _json({"resultado": "nenhum registro encontrado"}), False
+        if nome == "resumo_pedidos_por_status":
+            # Modelos pequenos erram somas (o qwen3:4b disse "50 pedidos" somando 60).
+            # Entregamos o total pronto: o modelo só precisa ler, não calcular.
+            dados = {
+                "total_pedidos": sum(s["pedidos"] for s in dados),
+                "valor_total": round(sum(s["valor_total"] for s in dados), 2),
+                "por_status": dados,
+            }
+        return _json(dados), False
+
+
+def _json(dados) -> str:
+    # Sem espaços depois de "," e ":": ~7% menos tokens para o modelo ler.
+    return json.dumps(dados, ensure_ascii=False, separators=(",", ":"))
 
 
 def _erro(mensagem: str) -> tuple[str, bool]:
-    return json.dumps({"erro": mensagem}, ensure_ascii=False), True
+    return _json({"erro": mensagem}), True

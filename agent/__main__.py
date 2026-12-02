@@ -32,8 +32,21 @@ def resumo_metricas(r: Resultado) -> str:
 
 
 def responder(assistente: Assistente, pergunta: str, debug: bool) -> None:
+    historico = len(assistente.mensagens)
+    local = assistente.modelo.startswith("ollama/")
+    print("(pensando" + (", o modelo local pode levar alguns minutos" if local else "")
+          + "... Ctrl+C cancela a pergunta)", flush=True)
     try:
         r = assistente.perguntar(pergunta)
+    except KeyboardInterrupt:
+        # Desfaz a pergunta pela metade, para a próxima não herdar um histórico quebrado.
+        del assistente.mensagens[historico:]
+        print("\n(pergunta cancelada)\n")
+        return
+    except httpx.TimeoutException:
+        del assistente.mensagens[historico:]
+        print("O modelo demorou demais para responder. Tente uma pergunta mais simples.\n")
+        return
     except anthropic.AuthenticationError:
         sys.exit("Chave da API inválida. Confira ANTHROPIC_API_KEY no arquivo .env.")
     except anthropic.APIConnectionError:
